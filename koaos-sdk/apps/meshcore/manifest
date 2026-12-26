@@ -1,0 +1,6 @@
+name=meshcore
+version=0.2
+abi=4
+type=wasm
+entry=meshcore.wasm
+requires=lora
