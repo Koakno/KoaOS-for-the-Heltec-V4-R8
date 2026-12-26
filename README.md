@@ -1,6 +1,6 @@
 # KoaOS for Heltec V4
 
-> **Experimental branch (0.16).** Builds on the stable 0.10 release (the code on `main`) and adds VGA and RCA video, a desktop with floating
+> **Experimental branch (0.16).** Builds on the stable 0.10 release (the code on `https://github.com/Koakno/KoaOS-for-the-Heltec-V4`) and adds VGA and RCA video, a desktop with floating
 > windows and a PS/2 mouse, several terminals running at once, windows for installed apps (ABI 4), a Bluetooth keyboard, OLED drawing for
 > apps and an `i2c` shell command. 0.15 and 0.16 were developed and tested on the **V4-R8**; they have not been re-tested on the original V4.
 
