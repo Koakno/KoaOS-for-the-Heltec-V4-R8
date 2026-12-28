@@ -4,6 +4,14 @@
 > multiple terminals, app windows (ABI 4), OLED drawing for apps and the `i2c` shell command. Video and Bluetooth are opt-in at run time.
 > The stable release is 0.10 on `main`.
 
+## 0.17 (experimental): networking
+- **Link** (`koa_link.h`, `koa_net.h`, `link` command): device discovery, messages and file transfer over ESP-NOW, or UDP broadcast on Wi-Fi.
+  Off by default. Files arrive in `/inbox`; `/share` can be fetched. Unencrypted.
+- **ESP8266 bridge and `koalink.py`** (`tools/koalink`) to move files between a computer and the board.
+- **Desktop:** Pager window, Task manager window, a Connections tab in Settings (Wi-Fi, Bluetooth, ESP-NOW).
+- `wifi off` leaves the radio powered while the link is on.
+- V4-R8: if PSRAM fails to start after a reset, the board restarts itself (up to 3 times).
+
 ## 0.16 (experimental): floating terminals, multitasking and app windows (ABI 4)
 - **Terminal windows.** Up to 4, each with its own terminal (input queue, line editing, foreground process, Ctrl-C), a VT100 subset and
   scrollback (`koa_term.h`). The terminal and apps no longer take over the screen; programs in different windows run at the same time.

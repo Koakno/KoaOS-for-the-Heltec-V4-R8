@@ -1,8 +1,9 @@
 # KoaOS for Heltec V4
 
-> **Experimental branch (0.16).** Builds on the stable 0.10 release (the code on `https://github.com/Koakno/KoaOS-for-the-Heltec-V4`) and adds VGA and RCA video, a desktop with floating
+> **Experimental branch (0.17).** Builds on the stable 0.10 release (the code on `main`) and adds VGA and RCA video, a desktop with floating
 > windows and a PS/2 mouse, several terminals running at once, windows for installed apps (ABI 4), a Bluetooth keyboard, OLED drawing for
-> apps and an `i2c` shell command. 0.15 and 0.16 were developed and tested on the **V4-R8**; they have not been re-tested on the original V4.
+> apps and an `i2c` shell command. 0.15 and later were developed on the **V4-R8**; the build, the desktop and RCA output have also been run on the original
+> V4. The 0.17 link has not been tested on hardware yet.
 
 A small Unix-style operating system for the **Heltec WiFi LoRa 32 V4** (ESP32-S3). Flash it once, log in over USB,
 and you have a pocket computer with a shell, a text editor, GPS, Wi-Fi, weather and LoRa APRS, plus *experimental* video output (**VGA or RCA composite**) with a **windowed desktop**, and a **Bluetooth keyboard**.
@@ -311,6 +312,40 @@ buffers from the graphics pool; `free` shows how full each pool is. `gui fb psra
 The other R8 pin changes come from Heltec's documentation and have not all been checked. Before relying on the radio, check the PA control
 pin (GPIO5) and the Vext and GNSS switch polarity (`KOA_VEXT_ON_LEVEL`, `KOA_GNSS_ON_LEVEL`) against the schematic, and keep an antenna
 connected.
+
+## Link: messages and files between boards (0.17, new)
+Boards find each other directly over **ESP-NOW**, no router needed. With ESP-NOW turned off they use UDP broadcast on the Wi-Fi network
+they share. It is **off** until you turn it on.
+
+```
+link on                        # beacon; others appear in `link devices`
+link channel 6                 # 1 to 10; while on an access point its channel is used instead
+link msg all hello
+link send koa-1a2b /home/notes.txt
+link ls koa-1a2b               # files in its /share
+link get koa-1a2b notes.txt
+link accept | reject | cancel
+link name base | espnow on|off | autoaccept on|off | boot on|off | status
+```
+On the desktop: **Start > Pager** (messages, file offers, `/ls`, `/get name`, `/send /path`), **Settings > Connections > ESP-NOW**, and
+**Start > Tasks**, a task manager.
+
+**Files.** Received files go to `/inbox` and are never run. Other devices can only fetch what you put in `/share`. The board asks before
+taking a file unless `link autoaccept on`. Every file is checked with SHA-256. One send and one receive at a time. The filesystem is about
+1.9 MB.
+
+**Not secure.** Nothing is encrypted or authenticated: anyone nearby with this code can read traffic, send messages, offer files and fetch
+`/share`, and device names can be copied. Do not put secrets there.
+
+**From a computer**, with an ESP8266 (NodeMCU) as the radio: flash `tools/koalink/koalink_bridge`, then
+```
+sudo apt install python3-serial
+cd tools/koalink
+python3 koalink.py -c 1 list
+python3 koalink.py send koa-1a2b notes.txt
+python3 koalink.py get koa-1a2b notes.txt
+```
+Use the same channel as the board (`-c`). `python3 tools/koalink/test_link.py` tests the protocol on a PC with packets being lost.
 
 ## Installing apps
 

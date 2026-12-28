@@ -1,7 +1,7 @@
 # Roadmap
 
 Where KoaOS is and where it is going. This is a plan, not a promise: priorities change as people use it.
-Status as of release **0.16** (experimental branch; the stable release is 0.10 on `main`).
+Status as of release **0.17** (experimental branch; the stable release is 0.10 on `main`).
 
 **Legend:** ✅ done · 🟡 partly done · ⬜ planned
 
@@ -35,14 +35,16 @@ Status as of release **0.16** (experimental branch; the stable release is 0.10 o
 | 🟡 | RCA color | `rca color on`: NTSC color on the same pin as monochrome, saturation with `rca sat` | marked experimental: needs more testing on real displays |
 | 🟡 | Persistence and recovery | firmware and apps are separate; `uninstall` removes a broken app without reflashing | a dedicated recovery mode beyond reset + shell |
 
-## Next: 0.17, networking (planned)
+## 0.17, networking
 
-- ⬜ **ESP-NOW** with selectable channel (fixed to the access point's channel while Wi-Fi is connected).
-- ⬜ **File transfer** between boards, with the receiver asked first.
-- ⬜ **ESP8266 bridge** so a computer can send files to and from the board.
-- ⬜ **Pager-style messaging** over LoRa, else ESP-NOW or Wi-Fi.
+- 🟡 **ESP-NOW link**, messages and file transfer: written, needs testing between real boards.
+- 🟡 **ESP8266 bridge** and `koalink.py`: written, needs testing on hardware.
+- 🟡 **Pager, task manager, Connections tab**: written, needs testing.
 - ⬜ **LoRa link** with host and join modes, one device transmitting at a time under host control.
-- ⬜ **Connections** settings tab (Wi-Fi, Bluetooth, LoRa), more settings, and a task manager.
+- ⬜ **Encryption** with a shared passphrase.
+
+## Later: 0.18
+- ⬜ **Signed over-the-air updates**, started by the user.
 
 ## Hardware and input
 

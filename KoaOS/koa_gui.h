@@ -33,7 +33,7 @@
 #define GUI_BAR_H      18            // the taskbar; there is no top bar
 #define GUI_NICON      6
 #define GUI_MENU_W     148
-#define GUI_MENU_H     (20 + 7 * 14 + 4)
+#define GUI_MENU_H     (20 + 9 * 14 + 4)
 
 bool guiBootFlag() { int fd = sys_open(GUI_BOOT_FILE, K_RD); if (fd < 0) return false; sys_close(fd); return true; }
 static void guiBootSet(bool on) {
@@ -53,7 +53,9 @@ static void guiLargeSet(bool on) {
 }
 
 // ================= types =================
-enum { WK_FILES, WK_EDIT, WK_SET, WK_GPS, WK_APPS, WK_POWER, WK_TERM, WK_APP };
+enum { WK_FILES, WK_EDIT, WK_SET, WK_GPS, WK_APPS, WK_POWER, WK_TERM, WK_APP, WK_PAGER, WK_TASKS };
+struct GPager { uint32_t dst, seen; char in[LK_TEXT]; };
+struct GTasks { int sel; int pid[MAXPROC]; int n; char msg[32]; };
 struct GApp { int slot; uint32_t gen; char title[24]; };
 struct GTerm { Tty* t; int pid; bool done; bool hadWin; char name[32]; };
 enum { GK_NONE = -1, GK_UP = 0x100, GK_DOWN, GK_LEFT, GK_RIGHT, GK_HOME, GK_END, GK_PGUP, GK_PGDN, GK_DEL,
@@ -69,7 +71,7 @@ struct GFiles { char path[96]; GEnt e[48]; int n, sel, top, mode; char nm[24]; }
 struct GEdit { char path[96]; int len, cur, top; bool dirty, ro, warned; char msg[24]; char b[ED_MAX + 1]; uint16_t rs[ED_MAX + 2]; };
 
 struct GNet { char ssid[24]; int8_t rssi; bool open; };
-struct GSet { int tab, n, sel, state; uint32_t t0; GNet net[10]; char pass[64]; char msg[40]; };  // state: 0 idle 1 scan 2 password 3 connect
+struct GSet { bool naming; char nm[LK_NAME]; int tab, n, sel, state; uint32_t t0; GNet net[10]; char pass[64]; char msg[40]; };  // state: 0 idle 1 scan 2 password 3 connect
 
 // ================= desktop state =================
 static GWin     gWin[GUI_MAXWIN];
@@ -428,15 +430,25 @@ static void edKey(int wi, GEdit* e, int k) {
 
 // ================= Settings =================
 static void guiSetSize(bool large);
+static void gLaunch(int i);
 
 static void stDraw(int wi, GSet* s) {
   int x, y, cols, h;
   gBody(gWin[wi], &x, &y, &cols, &h);
-  static const char* const tab[4] = { "Wi-Fi", "Bluetooth", "Display", "System" };
+  bool conn = s->tab == 0 || s->tab == 1 || s->tab == 4;
   int bx = x;
-  for (int i = 0; i < 4; i++) bx += gButton(bx, y, tab[i], wi, 1, i, s->tab == i) + 2;
+  bx += gButton(bx, y, "Connections", wi, 1, 0, conn) + 2;
+  bx += gButton(bx, y, "Display", wi, 1, 2, s->tab == 2) + 2;
+  gButton(bx, y, "System", wi, 1, 3, s->tab == 3);
   int yy = y + 16;
-  int rows = (h - 56) / 10;
+  if (conn) {
+    bx = x + 8;
+    bx += gButton(bx, yy, "Wi-Fi", wi, 1, 0, s->tab == 0) + 2;
+    bx += gButton(bx, yy, "Bluetooth", wi, 1, 1, s->tab == 1) + 2;
+    gButton(bx, yy, "ESP-NOW", wi, 1, 4, s->tab == 4);
+    yy += 16;
+  }
+  int rows = (h - 72) / 10;
   if (rows < 1) rows = 1;
   char t[96];
   if (s->tab == 0) {
@@ -499,6 +511,22 @@ static void stDraw(int wi, GSet* s) {
     gButton(x, yy + 42, guiBootFlag() ? "Start at boot: ON" : "Start at boot: OFF", wi, 3, 0);
     gTxt(x, yy + 60, gMouse.present ? "mouse: found" : "mouse: not found", C_BLK, C_WHT, cols);
     gButton(x, yy + 72, "Detect mouse", wi, 4, 0);
+  } else if (s->tab == 4) {
+    netLoad();
+    snprintf(t, sizeof(t), "link %s, %d nearby", netOn() ? "on" : "off", netOn() ? netLink.ndev : 0);
+    gTxt(x, yy, t, C_BLU, C_WHT, cols);
+    int b = x + gButton(x, yy + 11, netOn() ? "Turn off" : "Turn on", wi, 2, 0) + 4;
+    b += gButton(b, yy + 11, "Boot", wi, 3, 0, netCfg.boot) + 4;
+    gButton(b, yy + 11, "Pager", wi, 7, 0);
+    snprintf(t, sizeof(t), "channel %d", netCfg.ch);
+    gTxt(x, yy + 28, t, C_BLK, C_WHT, cols);
+    b = x + 96 + gButton(x + 96, yy + 26, " - ", wi, 4, -1) + 4;
+    gButton(b, yy + 26, " + ", wi, 4, 1);
+    b = x + gButton(x, yy + 42, "ESP-NOW", wi, 5, 1, netCfg.espnow) + 4;
+    gButton(b, yy + 42, "Wi-Fi only", wi, 5, 0, !netCfg.espnow);
+    gButton(x, yy + 58, netCfg.autoAccept ? "Accept files: ALWAYS" : "Accept files: ASK", wi, 6, 0);
+    if (s->naming) { snprintf(t, sizeof(t), "name: %s_", s->nm); gTxt(x, yy + 76, t, C_BLK, C_WHT, cols); gTxt(x, yy + 87, "Enter saves, Esc cancels", C_BLU, C_WHT, cols); }
+    else { snprintf(t, sizeof(t), "name: %s", netCfg.name); gTxt(x, yy + 76, t, C_BLK, C_WHT, cols); gButton(x, yy + 87, "Rename", wi, 8, 0); }
   } else {
     const char* const lab[5] = { "up", "heap free", "psram free", "video", "chip" };
     char v[5][32];
@@ -513,12 +541,14 @@ static void stDraw(int wi, GSet* s) {
       snprintf(t, sizeof(t), "%-11s %s", lab[i], v[i]);
       gTxt(x, yy + i * 12, t, C_BLK, C_WHT, cols);
     }
+    gButton(x, yy + 64, "Task manager", wi, 2, 0);
   }
   if (s->msg[0] && s->tab == 0) gTxt(x, y + h - 9, s->msg, C_RED, C_WHT, cols);
 }
 static void wifiConnect(GSet* s) {
   WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
+  netHold(20000);
   WiFi.disconnect();
   WiFi.begin(s->net[s->sel].ssid, s->net[s->sel].open ? nullptr : s->pass);
   memset(s->pass, 0, sizeof(s->pass));
@@ -527,10 +557,23 @@ static void wifiConnect(GSet* s) {
 }
 static void stClick(int wi, GSet* s, int id, int arg) {
   (void)wi;
-  if (id == 1) { s->tab = arg; return; }
+  if (id == 1) { s->tab = arg; s->naming = false; return; }
+  if (s->tab == 3) { if (id == 2) gLaunch(8); return; }
+  if (s->tab == 4) {
+    netLoad();
+    if (id == 2) { if (netOn()) netStop(); else netStart(); }
+    else if (id == 3) { netCfg.boot = !netCfg.boot; netSave(); }
+    else if (id == 4) { netCfg.ch = constrain(netCfg.ch + arg, 1, 10); netSave(); }
+    else if (id == 5) { netCfg.espnow = arg; netSave(); }
+    else if (id == 6) { netCfg.autoAccept = !netCfg.autoAccept; netSave(); if (netOn()) { netLock(); netLink.autoAccept = netCfg.autoAccept; netUnlock(); } }
+    else if (id == 7) gLaunch(7);
+    else if (id == 8) { s->naming = true; strlcpy(s->nm, netCfg.name, sizeof(s->nm)); }
+    return;
+  }
   if (s->tab == 0) {
     if (id == 2 && s->state != 3) {
       WiFi.mode(WIFI_STA);
+      netHold(16000);
       WiFi.scanDelete();
       WiFi.scanNetworks(true);                        // in the background, so the desktop keeps running
       s->state = 1; s->n = s->sel = 0; s->t0 = millis();
@@ -559,6 +602,11 @@ static void stClick(int wi, GSet* s, int id, int arg) {
   }
 }
 static void stKey(GSet* s, int k) {
+  if (s->tab == 4 && s->naming) {
+    if (k == GK_ENTER) { if (s->nm[0]) netSetName(s->nm); s->naming = false; }
+    else if (k == GK_ESC) s->naming = false;
+    else gLineKey(s->nm, sizeof(s->nm), k);
+  }
   if (s->tab != 0) return;
   if (s->state == 2) {
     if (k == GK_ENTER) wifiConnect(s);
@@ -837,10 +885,144 @@ static bool gAppSync() {
   return changed;
 }
 
+// ================= Pager: messages and files over the link =================
+static void pgDraw(int wi, GPager* g) {
+  int x, y, cols, h;
+  gBody(gWin[wi], &x, &y, &cols, &h);
+  int w = cols * 8;
+  if (!netOn()) {
+    gTxt(x, y, "the link is off", C_BLK, C_WHT, cols);
+    gButton(x, y + 14, "Turn on", wi, 1, 0);
+    return;
+  }
+  netLock();
+  KoaLink& l = netLink;
+  const int side = 104, rx = x + side + 6, rcols = (w - side - 6) / 8;
+  gfxFrame(x, y, side, h - 16, C_BLK);
+  for (int i = -1, row = 0; i < l.ndev && row * 10 + 14 < h - 16; i++, row++) {
+    uint32_t id = i < 0 ? LK_ALL : l.dev[i].id;
+    bool sel = id == g->dst;
+    if (sel) gfxRect(x + 1, y + 2 + row * 10, side - 2, 10, C_BLU);
+    gTxt(x + 3, y + 3 + row * 10, i < 0 ? "everyone" : l.dev[i].name, sel ? C_WHT : C_BLK, -1, (side - 6) / 8);
+    gHitAdd(x + 1, y + 2 + row * 10, side - 2, 10, wi, 2, i);
+  }
+  int bottom = y + h - 16;                        // above the input line
+  if (l.rx.state == 1) {
+    char t[80];
+    snprintf(t, sizeof(t), "%s: %s (%lu bytes)?", l.who(l.rx.src), l.rx.name, (unsigned long)l.rx.size);
+    bottom -= 26;
+    gTxt(rx, bottom + 2, t, C_WHT, C_RED, rcols);
+    int b = rx + gButton(rx, bottom + 13, "Accept", wi, 3, 0) + 4;
+    gButton(b, bottom + 13, "Reject", wi, 4, 0);
+  } else if (l.tx.state || l.rx.state == 2) {
+    char t[80];
+    if (l.rx.state == 2) snprintf(t, sizeof(t), "receiving %s %u%%", l.rx.name, (unsigned)(l.rx.n ? l.rx.next * 100 / l.rx.n : 0));
+    else snprintf(t, sizeof(t), "%s %s %u%%", l.tx.state == 1 ? "offering" : "sending", l.tx.name, (unsigned)(l.tx.n ? l.tx.base * 100 / l.tx.n : 0));
+    bottom -= 14;
+    gTxt(rx, bottom + 2, t, C_BLU, C_WHT, rcols - 8);
+    gButton(x + w - 58, bottom, "Cancel", wi, 5, 0);
+  }
+  if (l.ls.n) {                                   // a shared-file list: click to fetch
+    int room = (bottom - y) / 20;
+    for (int i = 0; i < l.ls.n && i < room; i++) {
+      bottom -= 10;
+      gTxt(rx, bottom + 1, l.ls.e[i].name, C_BLU, C_WHT, rcols);
+      gHitAdd(rx, bottom, rcols * 8, 10, wi, 6, i);
+    }
+    bottom -= 10;
+    gTxt(rx, bottom + 1, "shared files (click to get):", C_BLK, C_WHT, rcols);
+  }
+  int rows = (bottom - y) / 10, used = 0;
+  for (int i = l.nlog - 1; i >= 0 && used < rows; i--) {       // newest at the bottom, long ones wrapped
+    LkMsg& m = l.log[i];
+    char t[LK_TEXT + 40];
+    int len = snprintf(t, sizeof(t), "%s%s: %s%s", m.mine ? "> " : "", m.name, m.text,
+                       m.mine ? (m.state == 0 ? " ..." : m.state == 2 ? " (not delivered)" : "") : "");
+    int lines = (len + rcols - 1) / rcols;
+    for (int k = lines - 1; k >= 0 && used < rows; k--, used++)
+      gTxt(rx, bottom - (used + 1) * 10, t + k * rcols, m.mine ? C_BLU : C_BLK, C_WHT, rcols);
+  }
+  netUnlock();
+  int iy = y + h - 14, ic = cols - 1, len = strlen(g->in);
+  gfxFrame(x, iy, w, 13, C_BLK);
+  gTxt(x + 3, iy + 3, len >= ic ? g->in + len - ic + 1 : g->in, C_BLK, C_WHT, ic);
+  if (!len) gTxt(x + 3, iy + 3, "message, /ls, /get x, /send /path", C_BLU, C_WHT, ic);
+}
+static void pgClick(GPager* g, int id, int arg) {
+  if (id == 1) { netStart(); return; }
+  if (!netOn()) return;
+  netLock();
+  if (id == 2) g->dst = arg < 0 ? LK_ALL : arg < netLink.ndev ? netLink.dev[arg].id : g->dst;
+  else if (id == 3) netLink.accept();
+  else if (id == 4) netLink.reject();
+  else if (id == 5) netLink.cancel();
+  else if (id == 6 && arg < netLink.ls.n) { netLink.get(g->dst, netLink.ls.e[arg].name); netLink.ls.n = 0; }
+  netUnlock();
+}
+static void pgKey(GPager* g, int k) {
+  if (k != GK_ENTER) { gLineKey(g->in, sizeof(g->in), k); return; }
+  if (!netOn() || !g->in[0]) return;
+  netLock();
+  bool one = g->dst != LK_ALL;
+  if (!strcmp(g->in, "/ls") && one) netLink.list(g->dst);
+  else if (!strncmp(g->in, "/get ", 5) && one) netLink.get(g->dst, g->in + 5);
+  else if (!strncmp(g->in, "/send ", 6) && one) { if (!netLink.sendFile(g->dst, g->in + 6)) netIO.event("cannot send that file"); }
+  else if (g->in[0] == '/') netIO.event("pick a device first, then /ls, /get name or /send /path");
+  else netLink.sendMsg(g->dst, g->in);
+  netUnlock();
+  g->in[0] = 0;
+}
+
+// ================= Task manager =================
+static void tkDraw(int wi, GTasks* g) {
+  int x, y, cols, h;
+  gBody(gWin[wi], &x, &y, &cols, &h);
+  char t[80];
+  gTxt(x, y, "PID NAME           STATE  USING", C_BLU, C_WHT, cols);
+  g->n = 0;
+  int rows = (h - 40) / 10;
+  for (int i = 0; i < MAXPROC; i++) if (procs[i].used) g->pid[g->n++] = procs[i].pid;
+  if (g->sel >= g->n) g->sel = g->n ? g->n - 1 : 0;
+  int first = g->sel >= rows ? g->sel - rows + 1 : 0;
+  for (int i = first; i < g->n && i < first + rows; i++) {
+    Proc* p = procByPid(g->pid[i]);
+    if (!p) continue;
+    int yy = y + 11 + (i - first) * 10;
+    snprintf(t, sizeof(t), "%3d %-14.14s %-6s %s%s%s", p->pid, p->name, p->state == P_ZOMBIE ? "done" : p->killed ? "ending" : "run",
+             p->held & KC_WIFI ? "wifi " : "", p->held & KC_GPS ? "gps " : "", p->held & KC_LORA ? "lora" : "");
+    bool sel = i == g->sel;
+    if (sel) gfxRect(x, yy - 1, cols * 8, 10, C_BLU);
+    gTxt(x, yy, t, sel ? C_WHT : C_BLK, -1, cols);
+    gHitAdd(x, yy - 1, cols * 8, 10, wi, 1, i);
+  }
+  gButton(x, y + h - 24, "End task", wi, 2, 0);
+  gTxt(x + 80, y + h - 22, g->msg, C_RED, C_WHT, cols - 10);
+  snprintf(t, sizeof(t), "free: %u KB internal, %u KB psram", (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(ESP.getFreePsram() / 1024));
+  gTxt(x, y + h - 9, t, C_BLK, C_WHT, cols);
+}
+static void tkEnd(GTasks* g) {
+  if (g->sel >= g->n) return;
+  Proc* p = procByPid(g->pid[g->sel]);
+  if (!p) return;
+  if ((p->flags & PF_NOKILL) || p->pid == 1 || p->pid == guiPid) strlcpy(g->msg, "that one is protected", sizeof(g->msg));
+  else { p->killed = true; g->msg[0] = 0; }
+}
+static void tkKey(GTasks* g, int k) {
+  if (k == GK_UP && g->sel > 0) g->sel--;
+  else if (k == GK_DOWN && g->sel < g->n - 1) g->sel++;
+  else if (k == GK_DEL) tkEnd(g);
+}
+
 static void gLaunch(int i) {
   bool big = gfxW >= 640;
   int wi;
   switch (i) {
+    case 7: {
+      int wi = gOpen(WK_PAGER, gfxW >= 640 ? 480 : 312, gfxW >= 640 ? 300 : 200, sizeof(GPager));
+      if (wi >= 0) ((GPager*)gWin[wi].st)->dst = LK_ALL;
+      break;
+    }
+    case 8: gOpen(WK_TASKS, gfxW >= 640 ? 320 : 280, gfxW >= 640 ? 220 : 190, sizeof(GTasks)); break;
     case 0:
       wi = gOpen(WK_FILES, big ? 320 : 272, big ? 300 : 180, sizeof(GFiles));
       if (wi >= 0) { GFiles* f = (GFiles*)gWin[wi].st; strcpy(f->path, "/"); fmLoad(f); }
@@ -868,6 +1050,8 @@ static void gLaunch(int i) {
 static const char* gTitle(const GWin& w) {
   if (w.kind == WK_TERM) return ((GTerm*)w.st)->name;
   if (w.kind == WK_APP) return ((GApp*)w.st)->title;
+  if (w.kind == WK_PAGER) return "Pager";
+  if (w.kind == WK_TASKS) return "Tasks";
   if (w.kind == WK_EDIT) {
     const char* p = ((GEdit*)w.st)->path;
     const char* s = strrchr(p, '/');
@@ -959,7 +1143,8 @@ static void gTaskbar(int top) {
   }
 }
 
-static const char* const gMenuName[7] = { "Files", "Editor", "Settings", "GPS", "Apps", "Terminal", "Turn Off..." };
+static const char* const gMenuName[9] = { "Files", "Editor", "Settings", "GPS", "Apps", "Terminal", "Pager", "Tasks", "Turn Off..." };
+static const uint8_t gMenuId[9] = { 0, 1, 2, 3, 4, 5, 7, 8, 6 };     // what gLaunch() is given
 
 static void gStartMenu() {
   int y = gfxH - GUI_BAR_H - GUI_MENU_H;
@@ -968,13 +1153,13 @@ static void gStartMenu() {
   gShade(0, y + 18, GUI_MENU_W, 2, C_BLU, C_CYN);
   gShadowTxt(8, y + 6, "KoaOS", C_WHT);
   gfxFrame(0, y, GUI_MENU_W, GUI_MENU_H, C_BLU);
-  for (int i = 0; i < 7; i++) {
-    int yy = y + 21 + i * 14 + (i == 6 ? 3 : 0);
-    if (i == 6) gfxRect(1, yy - 2, GUI_MENU_W - 2, 1, C_BLU);
+  for (int i = 0; i < 9; i++) {
+    int yy = y + 21 + i * 14 + (i == 8 ? 3 : 0);
+    if (i == 8) gfxRect(1, yy - 2, GUI_MENU_W - 2, 1, C_BLU);
     if (i == gSel) gfxRect(1, yy, GUI_MENU_W - 2, 13, C_BLU);
-    gfxRect(8, yy + 3, 7, 7, i == 6 ? C_RED : C_GRN);
+    gfxRect(8, yy + 3, 7, 7, i == 8 ? C_RED : C_GRN);
     gfxText(22, yy + 3, gMenuName[i], i == gSel ? C_WHT : C_BLK, -1);
-    gHitAdd(0, yy, GUI_MENU_W, 14, 254, 4, i);
+    gHitAdd(0, yy, GUI_MENU_W, 14, 254, 4, gMenuId[i]);
   }
 }
 
@@ -1013,6 +1198,8 @@ static void gPaint() {
       case WK_FILES: fmDraw(i, (GFiles*)w.st); break;
       case WK_EDIT:  edDraw(i, (GEdit*)w.st);  break;
       case WK_SET:   stDraw(i, (GSet*)w.st);   break;
+      case WK_PAGER: pgDraw(i, (GPager*)w.st); break;
+      case WK_TASKS: tkDraw(i, (GTasks*)w.st); break;
       case WK_GPS:   gpsDraw(i);               break;
       case WK_APPS:  apDraw(i, (GApps*)w.st);  break;
       case WK_POWER: pwDraw(i);                break;
@@ -1122,6 +1309,8 @@ static void gPress() {
     case WK_FILES: fmClick((GFiles*)w.st, id, arg); break;
     case WK_EDIT:  edClick(win, (GEdit*)w.st, id, arg); break;
     case WK_SET:   stClick(win, (GSet*)w.st, id, arg); break;
+    case WK_PAGER: pgClick((GPager*)w.st, id, arg); break;
+    case WK_TASKS: { GTasks* g = (GTasks*)w.st; if (id == 1) g->sel = arg; else if (id == 2) tkEnd(g); } break;
     case WK_APP:   gAppClick((GApp*)w.st, id, arg); break;
     case WK_APPS:  { GApps* a = (GApps*)w.st; if (a->sel == arg) apRun(a); else a->sel = arg; } break;
     case WK_POWER: if (id == 1) gQuit = true; else if (id == 2) ESP.restart(); break;
@@ -1157,9 +1346,9 @@ static void gKey(int k) {
   int top = gTop();
   gDirty = true;
   if (gStart) {
-    if (k == GK_UP) gSel = (gSel + 6) % 7;
-    else if (k == GK_DOWN) gSel = (gSel + 1) % 7;
-    else if (k == GK_ENTER) { gStart = false; gLaunch(gSel); }
+    if (k == GK_UP) gSel = (gSel + 8) % 9;
+    else if (k == GK_DOWN) gSel = (gSel + 1) % 9;
+    else if (k == GK_ENTER) { gStart = false; gLaunch(gMenuId[gSel]); }
     else if (k == GK_ESC) gStart = false;
     return;
   }
@@ -1179,6 +1368,8 @@ static void gKey(int k) {
     case WK_FILES: fmKey((GFiles*)w.st, k); break;
     case WK_EDIT:  edKey(top, (GEdit*)w.st, k); break;
     case WK_SET:   stKey((GSet*)w.st, k); break;
+    case WK_PAGER: pgKey((GPager*)w.st, k); break;
+    case WK_TASKS: tkKey((GTasks*)w.st, k); break;
     case WK_APP:   gAppKey((GApp*)w.st, k); break;
     case WK_APPS:  {
       GApps* a = (GApps*)w.st;
@@ -1253,10 +1444,20 @@ static void guiRun() {
       unsigned long state = sys_uptime() / 60000 * 2 + (WiFi.status() == WL_CONNECTED);
       if (state != shown) { shown = state; gDirty = true; }
       for (int i = 0; i < GUI_MAXWIN; i++)
-        if (gWin[i].used && !gWin[i].mini && (gWin[i].kind == WK_GPS || gWin[i].kind == WK_SET)) gDirty = true;
+        if (gWin[i].used && !gWin[i].mini && (gWin[i].kind == WK_GPS || gWin[i].kind == WK_SET || gWin[i].kind == WK_TASKS)) gDirty = true;
     }
     if (gTermTick()) termPending = true;
     if (gAppSync()) termPending = true;
+    {                                                // the link changed: repaint the pager; a file offer opens it
+      static uint32_t linkSeen = 0;
+      static bool offered = false;
+      if (netOn() && netLink.changes != linkSeen) {
+        linkSeen = netLink.changes;
+        if (netLink.rx.state == 1 && !offered) gLaunch(7);
+        offered = netLink.rx.state == 1;
+        termPending = true;
+      }
+    }
     if (termPending && millis() - termShown > 60) { gDirty = true; termPending = false; termShown = millis(); }   // cap repaints
     if (gDirty && !gQuit) gShow();
     int top = gTop();
@@ -1319,7 +1520,8 @@ int p_gui(int argc, char** argv) {
     if (ownVga) vgaDisable();
     if (ownRca) rcaDisable();
     prf("gui: no room for the framebuffer (internal RAM: %lu free, largest block %lu)\n", vgaInternalFree(), vgaInternalLargest());
-    pr(vgaFbWantPsram ? "gui: PSRAM was full too; try turning Wi-Fi or BLE off\n" : "gui: try \"gui fb psram\" (or turn Wi-Fi/BLE off) and retry\n");
+    if (!psramFound()) pr("gui: PSRAM did not start on this boot; press RST or run \"reboot\"\n");
+    else pr(vgaFbWantPsram ? "gui: PSRAM allocation failed; try turning Wi-Fi or BLE off\n" : "gui: try \"gui fb psram\" (or turn Wi-Fi/BLE off) and retry\n");
     return 1;
   }
   guiRun();

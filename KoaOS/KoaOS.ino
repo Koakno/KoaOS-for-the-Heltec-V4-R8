@@ -6,6 +6,10 @@
 #include <U8g2lib.h>
 #include <HWCDC.h>
 #include <WiFi.h>
+#include <WiFiUdp.h>
+#include <esp_now.h>
+#include <esp_wifi.h>
+#include <esp_mac.h>
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
 #include <SPI.h>
@@ -20,6 +24,8 @@
 #include "koa_vga.h"        // VGA text + 320x240 graphics output, switched on/off at run time with the "vga" command (wiring in koa_vga.h)
 #include "koa_rca.h"        // RCA composite video on GPIO6, GPIO16 on the V4-R8 (same text buffer and framebuffer as VGA), switched with the "rca" command (wiring in koa_rca.h)
 #include "koa_io.h"         // pin allow-list + pin ownership table for app GPIO/UART/I2C/SPI (portable, unit-tested on a PC)
+void netBeforeBle();      // koa_net.h
+void netHold(uint32_t ms);
 #include "koa_ble.h"        // Bluetooth LE keyboard for the console, off until "ble on" (needs NimBLE-Arduino 2.5.1; #define KOA_NO_BLE leaves it out)
 #include <driver/gpio.h>   // gpio_set_level: preset an output latch before the pin becomes an output
 
@@ -28,7 +34,7 @@ HWCDC USBSerial;
 
 #define OSNAME       "KoaOS"
 #define HOSTNAME     "koa"   // prompt/login/neofetch hostname
-#define OSVER        "0.16"
+#define OSVER        "0.17"
 #define LOGIN_USER   "root"
 #define LOGIN_PASS   "1234"
 
@@ -1269,7 +1275,7 @@ static void rcaBootSet(bool on) {
 
 // ================= PROGRAMS =================
 int p_help(int, char**) {
-  pr("help clear uname uptime\nfree df ls cat rm echo\ndate whoami reboot gps\nedit <file> neofetch\nps kill sleep exit pins\nwifi aprs aprsd weather\nrun install uninstall apps\nvga on|off rca gui ble i2c\nuse > >> and & in sh\n");
+  pr("help clear uname uptime\nfree df ls cat rm echo\ndate whoami reboot gps\nedit <file> neofetch\nps kill sleep exit pins\nwifi aprs aprsd link\nrun install uninstall apps\nvga on|off rca gui ble i2c\nuse > >> and & in sh\n");
   return 0;
 }
 
@@ -2137,6 +2143,7 @@ int p_init(int, char**) {
 // ================= WIFI =================
 int sys_wifi_scan() {            // blocks (killable), returns count or <0
   sysCheck();
+  netHold(12000);
   WiFi.mode(WIFI_STA);
   WiFi.scanDelete();
   WiFi.scanNetworks(true);       // async, so we can poll sysCheck()
@@ -2158,6 +2165,7 @@ int sys_wifi_entry(int i, char* ssid, int nmax, int* rssi, int* isopen) {
 
 int sys_wifi_connect(const char* ssid, const char* pass, int ms) {
   sysCheck();
+  netHold(ms + 1000);
   WiFi.mode(WIFI_STA);
   WiFi.persistent(false);        // don't write creds to flash on every connect
   WiFi.begin(ssid, (pass && *pass) ? pass : NULL);
@@ -2179,7 +2187,11 @@ int sys_wifi_status(char* ssid, int nmax, char* ip, int imax, int* rssi) {
   return 1;
 }
 
-void sys_wifi_off() { WiFi.disconnect(true); WiFi.mode(WIFI_OFF); }
+bool netActive();
+void sys_wifi_off() {                  // while the link is on, leave the radio powered
+  WiFi.disconnect(!netActive());
+  if (!netActive()) WiFi.mode(WIFI_OFF);
+}
 
 int p_wifi(int argc, char** argv) {
   const char* cmd = argc > 1 ? argv[1] : "status";
@@ -4000,6 +4012,9 @@ static void guiOled() {                           // the OLED is ours while the 
   display.drawStr(0, 54, "Esc = power menu");
   oledFlush();
 }
+#include "koa_link.h"      // the KoaOS link protocol
+#include "koa_net.h"       // ...on ESP-NOW / Wi-Fi, and the `link` command
+bool netActive() { return netOn(); }
 #include "koa_gui.h"
 #else
 int p_gui(int, char**) { pr("gui: this build has KOA_NO_VGA set\n"); return 1; }
@@ -4475,7 +4490,7 @@ const Prog progs[] = {
   {"gps", p_gps, 0}, {"edit", p_edit, 0}, {"nano", p_edit, 0}, {"vi", p_edit, 0},
   {"neofetch", p_neofetch, 0}, {"fetch", p_neofetch, 0},
   {"wifi", p_wifi, 0}, {"aprs", p_aprs, 0}, {"aprsd", p_aprsd, 0},
-  {"ps", p_ps, 0}, {"pins", p_pins, 0}, {"i2c", p_i2c, 0}, {"vga", p_vga, 0}, {"rca", p_rca, 0}, {"ble", p_ble, 0}, {"gui", p_gui, PF_BIGSTACK}, {"kill", p_kill, 0}, {"sleep", p_sleep, 0},
+  {"ps", p_ps, 0}, {"link", p_link, 0}, {"pins", p_pins, 0}, {"i2c", p_i2c, 0}, {"vga", p_vga, 0}, {"rca", p_rca, 0}, {"ble", p_ble, 0}, {"gui", p_gui, PF_BIGSTACK}, {"kill", p_kill, 0}, {"sleep", p_sleep, 0},
   {"run", p_run, 0}, {"install", p_install, PF_BIGSTACK}, {"uninstall", p_uninstall, 0}, {"apps", p_apps, 0},
   {"weather", p_weather, PF_BIGSTACK},
   {"login", p_login, PF_NOKILL}, {"sh", p_sh, PF_NOKILL},
@@ -4514,7 +4529,24 @@ void kstartInit() {
   xTaskCreatePinnedToCore(procMain, "init", 8192, p, 1, &h, 0);
 }
 
+// On the V4-R8 the octal PSRAM now and then fails to start after a reset. Nothing big works without it, so restart and
+// try again, up to 3 times. The counter lives in RTC memory, which a reset keeps.
+#ifdef KOA_BOARD_V4R8
+RTC_NOINIT_ATTR static uint32_t psramTries;
+static void psramCheck() {
+  if (psramFound()) { psramTries = 0; return; }
+  uint32_t n = (psramTries & 0xFFFFFF00u) == 0x5AA5C300u ? (psramTries & 0xFF) : 0;
+  if (n >= 3) return;                       // give up and boot without it
+  psramTries = 0x5AA5C300u | (n + 1);
+  delay(100);
+  ESP.restart();
+}
+#else
+static void psramCheck() {}
+#endif
+
 void setup() {
+  psramCheck();
   Serial.begin(115200);
   pinMode(VEXT_PIN, OUTPUT);
   digitalWrite(VEXT_PIN, KOA_VEXT_ON_LEVEL);
@@ -4558,6 +4590,8 @@ void setup() {
     }
   }
   if (ok && bleBootFlag()) { bleEnable(true); bootMsg("ble: keyboard on", 200); }
+  if (KOA_PSRAM_SYS_BUDGET != 0u && !psramFound()) bootMsg("mem: PSRAM did not start (press RST, or check PSRAM = OPI)", 1500);
+  if (ok) { netLoad(); if (netCfg.boot && netStart()) bootMsg("net: link on", 200); }
   bootMsg("gps: standby", 200);
   bootMsg("proc: starting init", 300);
   kprintf("\n%s %s tty1\n\n", OSNAME, OSVER);

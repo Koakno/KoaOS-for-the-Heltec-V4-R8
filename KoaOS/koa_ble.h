@@ -99,6 +99,7 @@ static void bleSaveAddr(const char* a, uint8_t type) {
 
 static bool bleStackUp() {
   if (bleInited) return true;
+  netBeforeBle();
   if (!NimBLEDevice::init("KoaOS")) return false;
   NimBLEDevice::setSecurityAuth(true, BLE_MITM, true);          // bonding, MITM, LE Secure Connections (legacy pairing is used if the keyboard lacks it)
   NimBLEDevice::setSecurityIOCap(BLE_HS_IO_DISPLAY_ONLY);       // we display the passkey, the keyboard types it
